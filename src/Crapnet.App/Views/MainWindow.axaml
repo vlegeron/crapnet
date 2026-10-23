@@ -8,7 +8,7 @@
         x:CompileBindings="True"
         Design.DataContext="{x:Static dd:DesignTimeData.MainWindow}"
         Title="Crapnet"
-        Width="1180" Height="760"
+        Width="1280" Height="800"
         MinWidth="1000" MinHeight="640"
         FontSize="12"
         Background="{DynamicResource CnBase}"
@@ -59,16 +59,30 @@
 
       <Border Grid.Column="1" Background="{DynamicResource CnBorder}" />
 
-      <Panel Grid.Column="2">
-        <Border IsVisible="{Binding HasSelection}">
-          <views:RuleEditorView DataContext="{Binding SelectedRule}" />
-        </Border>
-        <TextBlock Classes="muted"
-                   Text="no rule selected"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   IsVisible="{Binding !HasSelection}" />
-      </Panel>
+      <TabControl Grid.Column="2" Margin="0">
+
+        <TabItem Header="Rule Editor">
+          <Panel>
+            <Border IsVisible="{Binding HasSelection}">
+              <views:RuleEditorView DataContext="{Binding SelectedRule}" />
+            </Border>
+            <TextBlock Classes="muted"
+                       Text="no rule selected"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding !HasSelection}" />
+          </Panel>
+        </TabItem>
+
+        <TabItem Header="Traffic Inspector">
+          <views:TrafficInspectorView DataContext="{Binding TrafficInspector}" />
+        </TabItem>
+
+        <TabItem Header="Choreographer">
+          <views:ChoreographerEditorView DataContext="{Binding Choreographer}" />
+        </TabItem>
+
+      </TabControl>
 
     </Grid>
 

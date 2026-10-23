@@ -1,4 +1,6 @@
 using Crapnet.Application.Abstractions;
+using Crapnet.Application.Capture;
+using Crapnet.Application.Choreographer;
 using Crapnet.Domain.Networking;
 using Crapnet.Domain.Rules;
 
@@ -72,6 +74,9 @@ public interface IImpairmentEngine : IDisposable
     /// impaired against clean behaviour without tearing the capture down.
     /// </summary>
     bool Bypass { get; set; }
+
+    PacketSnapshotRingBuffer InspectorRingBuffer { get; }
+    ChoreographerEvaluator Choreographer { get; }
 
     event EventHandler<EngineState>? StateChanged;
 

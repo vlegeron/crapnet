@@ -1,5 +1,7 @@
 using Crapnet.App.ViewModels;
 using Crapnet.Application.Abstractions;
+using Crapnet.Application.Capture;
+using Crapnet.Application.Choreographer;
 using Crapnet.Application.Engine;
 using Crapnet.Application.UseCases;
 using Crapnet.Domain.Hotspot;
@@ -12,11 +14,6 @@ namespace Crapnet.App.DesignData;
 /// <summary>
 /// A fully populated window state for the XAML previewer.
 /// </summary>
-/// <remarks>
-/// The previewer has no container and no Windows underneath it, so the ports are stubbed here with
-/// plausible data: a running session, some traffic in the sparkline, a tethered phone and one
-/// preflight complaint, which between them exercise every part of the chrome.
-/// </remarks>
 public static class DesignTimeData
 {
     private static MainWindowViewModel? _mainWindow;
@@ -25,8 +22,12 @@ public static class DesignTimeData
 
     private static MainWindowViewModel Build()
     {
+        var fakeEngine = new FakeEngine();
         var orchestrator = new FakeOrchestrator();
-        var viewModel = new MainWindowViewModel(orchestrator, new FakeProfileStore(), new FakeAdapters());
+        var inspector = new TrafficInspectorViewModel(fakeEngine);
+        var choreographer = new ChoreographerViewModel(fakeEngine);
+
+        var viewModel = new MainWindowViewModel(orchestrator, new FakeProfileStore(), new FakeAdapters(), inspector, choreographer);
 
         viewModel.Hotspot.SetAdapters(FakeAdapters.Sample);
         foreach (var profile in BuiltInProfiles.All)
@@ -46,7 +47,6 @@ public static class DesignTimeData
         }));
         viewModel.ClientCount = viewModel.Clients.Count;
 
-        // A ramp rather than a flat line, so the sparkline shows its shape at design time.
         for (var i = 0; i < StatisticsViewModel.WindowLength; i++)
         {
             var phase = i / 12d;
@@ -63,6 +63,23 @@ public static class DesignTimeData
         }
 
         return viewModel;
+    }
+
+    private sealed class FakeEngine : IImpairmentEngine
+    {
+        public EngineState State => EngineState.Running;
+        public bool Bypass { get; set; }
+        public PacketSnapshotRingBuffer InspectorRingBuffer { get; } = new();
+        public ChoreographerEvaluator Choreographer { get; } = new();
+
+        public event EventHandler<EngineState>? StateChanged { add { } remove { } }
+        public event EventHandler<string>? Faulted { add { } remove { } }
+
+        public void Start(EngineOptions options) { }
+        public void Stop() { }
+        public void Apply(Profile profile) { }
+        public EngineStatistics Snapshot() => default;
+        public void Dispose() { }
     }
 
     private sealed class FakeOrchestrator : ISessionOrchestrator
@@ -87,9 +104,7 @@ public static class DesignTimeData
 
         public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public void ApplyProfile(Profile profile)
-        {
-        }
+        public void ApplyProfile(Profile profile) { }
 
         public EngineStatistics Snapshot() => default;
 
@@ -98,9 +113,7 @@ public static class DesignTimeData
 
         public IReadOnlyList<string> Preflight() => ["Not running as administrator."];
 
-        public void Dispose()
-        {
-        }
+        public void Dispose() { }
     }
 
     private sealed class FakeProfileStore : IProfileStore

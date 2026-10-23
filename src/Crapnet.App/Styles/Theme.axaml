@@ -110,4 +110,13 @@
   <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{StaticResource CnRaisedColor}" />
   <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="{StaticResource CnBorderColor}" />
 
+  <!-- Fluent overrides: DataGrid -->
+  <SolidColorBrush x:Key="DataGridColumnHeaderBackground" Color="{StaticResource CnSurfaceColor}" />
+  <SolidColorBrush x:Key="DataGridColumnHeaderForeground" Color="{StaticResource CnMutedColor}" />
+  <SolidColorBrush x:Key="DataGridGridLinesBrush" Color="{StaticResource CnBorderColor}" />
+  <SolidColorBrush x:Key="DataGridRowBackground" Color="Transparent" />
+  <SolidColorBrush x:Key="DataGridRowSelectedBackground" Color="{StaticResource CnRaisedColor}" />
+  <SolidColorBrush x:Key="DataGridRowSelectedUnfocusedBackground" Color="{StaticResource CnRaisedColor}" />
+  <SolidColorBrush x:Key="DataGridCellFocusVisualPrimary" Color="{StaticResource CnAccentColor}" />
+
 </ResourceDictionary>

@@ -12,29 +12,12 @@ using Crapnet.Domain.Rules;
 
 namespace Crapnet.App.ViewModels;
 
-/// <summary>A profile as the drop-down lists it. Built-ins cannot be overwritten or deleted.</summary>
 public sealed record ProfileEntry(string Name, Profile Profile, bool IsBuiltIn);
 
-/// <summary>
-/// The window's whole state: hotspot settings, the rule list being edited, live statistics and
-/// the session itself.
-/// </summary>
-/// <remarks>
-/// Edits are pushed into the running engine rather than waiting for an apply button, because
-/// watching a change take effect on the device is the entire point of the tool. Every editable
-/// piece bubbles a <see cref="EditableViewModel.Changed"/> event here, which restarts a short
-/// timer; when it expires the rule list is projected back into a fresh <see cref="Profile"/> and
-/// handed to the orchestrator. Dragging a slider therefore produces one apply per pause rather
-/// than one per pixel.
-/// </remarks>
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
-    /// <summary>Long enough to swallow a slider drag, short enough to feel immediate.</summary>
     private static readonly TimeSpan ApplyDelay = TimeSpan.FromMilliseconds(150);
-
     private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(250);
-
-    /// <summary>Association changes are rare and the query is comparatively expensive.</summary>
     private static readonly TimeSpan ClientInterval = TimeSpan.FromSeconds(2);
 
     private readonly ISessionOrchestrator _orchestrator;
@@ -50,11 +33,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _loadingProfile;
     private bool _disposed;
 
-    public MainWindowViewModel(ISessionOrchestrator orchestrator, IProfileStore store, INetworkAdapterProvider adapters)
+    public TrafficInspectorViewModel TrafficInspector { get; }
+    public ChoreographerViewModel Choreographer { get; }
+
+    public MainWindowViewModel(
+        ISessionOrchestrator orchestrator,
+        IProfileStore store,
+        INetworkAdapterProvider adapters,
+        TrafficInspectorViewModel trafficInspector,
+        ChoreographerViewModel choreographer)
     {
         _orchestrator = orchestrator;
         _store = store;
         _adapters = adapters;
+        TrafficInspector = trafficInspector;
+        Choreographer = choreographer;
 
         Hotspot.Changed += OnHotspotEdited;
         _orchestrator.StatusChanged += OnStatusChanged;
@@ -62,7 +55,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         LoadProfile(BuiltInProfiles.Clean);
         ApplyStatus(_orchestrator.Status);
 
-        // The previewer has no dispatcher loop worth driving, and design data is static anyway.
         if (Design.IsDesignMode) return;
 
         _applyTimer = new DispatcherTimer { Interval = ApplyDelay };
@@ -77,16 +69,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     public HotspotViewModel Hotspot { get; } = new();
-
     public StatisticsViewModel Stats { get; } = new();
-
     public ObservableCollection<RuleViewModel> Rules { get; } = [];
-
     public ObservableCollection<ProfileEntry> Profiles { get; } = [];
-
     public ObservableCollection<ClientViewModel> Clients { get; } = [];
-
-    /// <summary>Problems that would stop a start from working, e.g. no driver or no elevation.</summary>
     public ObservableCollection<string> PreflightIssues { get; } = [];
 
     [ObservableProperty]
@@ -104,7 +90,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(SaveProfileCommand))]
     private string _profileName = BuiltInProfiles.Clean.Name;
 
-    /// <summary>Last notable event from the orchestrator, shown in the footer.</summary>
     [ObservableProperty]
     private string? _message;
 
@@ -120,7 +105,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isFaulted;
 
-    /// <summary>Short word for the footer's engine chip: ARMED, BYPASS, BUSY, FAULT or IDLE.</summary>
     [ObservableProperty]
     private string _engineText = "IDLE";
 
@@ -130,51 +114,40 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private bool _bypass;
 
-    /// <summary>Pass traffic through untouched without tearing the capture down.</summary>
     public bool Bypass
     {
         get => _bypass;
         set
         {
             if (_bypass == value) return;
-
-            // The orchestrator is the source of truth; its status event is what settles the
-            // property, so the two can never disagree.
             _orchestrator.Bypass = value;
             ApplyStatus(_orchestrator.Status);
         }
     }
 
     public bool HasSelection => SelectedRule is not null;
-
     public bool HasClients => ClientCount > 0;
 
-    /// <summary>Loads settings, profiles and adapters, then runs preflight.</summary>
     public async Task InitializeAsync()
     {
         try
         {
             Hotspot.SetAdapters(_adapters.GetAdapters());
-
             _settings = await _store.LoadSettingsAsync().ConfigureAwait(true);
             Hotspot.LoadFrom(_settings);
-
             await ReloadProfilesAsync(_settings.LastProfileName).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
-            // A missing or corrupt settings file must not stop the tool from opening.
             Message = ex.Message;
         }
 
         RunPreflight();
     }
 
-    /// <summary>Narrows the selected rule to one tethered client, from the client flyout.</summary>
     public void UseClient(ClientViewModel client)
     {
         if (!client.HasAddress) return;
-
         SelectedRule?.Match.RestrictToDevice(client.Address);
     }
 
@@ -190,10 +163,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _orchestrator.StatusChanged -= OnStatusChanged;
         Hotspot.Changed -= OnHotspotEdited;
 
+        TrafficInspector.Dispose();
+        Choreographer.Dispose();
+
         foreach (var rule in Rules) rule.Changed -= OnRuleEdited;
     }
 
-    /// <summary>Writes settings out now, for the window's closing handler.</summary>
     public Task FlushSettingsAsync()
     {
         _settingsTimer?.Stop();
@@ -268,7 +243,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task SaveProfileAsync()
     {
         var profile = BuildProfile();
-
         try
         {
             await _store.SaveProfileAsync(profile).ConfigureAwait(true);
@@ -284,7 +258,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task DeleteProfileAsync()
     {
         if (SelectedProfile is not { IsBuiltIn: false } entry) return;
-
         try
         {
             await _store.DeleteProfileAsync(entry.Name).ConfigureAwait(true);
@@ -302,8 +275,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ClearMessage() => Message = null;
 
-    // Saving over a built-in name would leave two entries with the same label in the drop-down and
-    // no way to tell which one the picker would load.
     private bool CanSaveProfile
         => !string.IsNullOrWhiteSpace(ProfileName) && BuiltInProfiles.FindByName(ProfileName.Trim()) is null;
 
@@ -330,7 +301,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ScheduleApply();
     }
 
-    /// <summary>Replaces the rule list with a profile's, keeping the editor pointed at something.</summary>
     private void LoadProfile(Profile profile)
     {
         foreach (var existing in Rules) existing.Changed -= OnRuleEdited;
@@ -396,11 +366,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ApplyProfileNow()
     {
         _applyTimer?.Stop();
-
-        // A rule with an unparseable address would silently match nothing. Leave the engine on the
-        // last coherent rule set until the field is valid again.
         if (Rules.Any(rule => !rule.IsValid)) return;
-
         _orchestrator.ApplyProfile(BuildProfile());
     }
 
@@ -447,7 +413,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // The orchestrator raises this from whichever thread finished the work.
         Dispatcher.UIThread.Post(() => ApplyStatus(status));
     }
 
@@ -480,8 +445,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void PersistSettings()
     {
         _settingsTimer?.Stop();
-
-        // Fire and forget: losing a preference write is not worth blocking the UI thread over.
         _ = _store.SaveSettingsAsync(CurrentSettings());
     }
 }

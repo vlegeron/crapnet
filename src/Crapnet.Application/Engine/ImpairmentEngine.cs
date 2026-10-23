@@ -1,4 +1,6 @@
 using Crapnet.Application.Abstractions;
+using Crapnet.Application.Capture;
+using Crapnet.Application.Choreographer;
 using Crapnet.Application.Impairments;
 using Crapnet.Domain.Networking;
 using Crapnet.Domain.Rules;
@@ -7,17 +9,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Crapnet.Application.Engine;
 
-/// <summary>
-/// Pulls packets off the capture gateway, asks the pipeline what to do with each one, and either
-/// sends, delays or discards it.
-/// </summary>
-/// <remarks>
-/// The capture loop owns all per-rule state and runs single-threaded, so the pipeline never needs
-/// locking on its hot path. Rule edits arrive from the UI thread through a single volatile
-/// handover rather than a lock: the capture thread picks the new profile up at the top of its next
-/// iteration, which is what makes toggling an impairment take effect immediately without
-/// interrupting the capture.
-/// </remarks>
 public sealed class ImpairmentEngine : IImpairmentEngine
 {
     private readonly IPacketGateway _gateway;
@@ -52,6 +43,10 @@ public sealed class ImpairmentEngine : IImpairmentEngine
     private long _lastSampleMilliseconds;
     private long _lastSampleUplinkBytes;
     private long _lastSampleDownlinkBytes;
+
+    public PacketSnapshotRingBuffer InspectorRingBuffer { get; } = new(10_000);
+    public ChoreographerEvaluator Choreographer { get; } = new();
+    public SequenceTracker SequenceTracker { get; } = new();
 
     public ImpairmentEngine(
         IPacketGateway gateway,
@@ -137,8 +132,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
     {
         ArgumentNullException.ThrowIfNull(profile);
 
-        // Publish for the capture thread to collect. If it is not running, adopt it directly so a
-        // later Start sees the edit.
         if (State == EngineState.Running) Volatile.Write(ref _pendingProfile, profile);
         else _activeProfile = profile;
     }
@@ -149,7 +142,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
         var uplinkBytes = Interlocked.Read(ref _bytesUplink);
         var downlinkBytes = Interlocked.Read(ref _bytesDownlink);
 
-        // Rates are measured between successive calls, which suits the UI polling this on a timer.
         var elapsed = now - _lastSampleMilliseconds;
         double uplinkRate = 0, downlinkRate = 0;
         if (elapsed >= 50)
@@ -211,28 +203,55 @@ public sealed class ImpairmentEngine : IImpairmentEngine
     private void Process(CapturedPacket packet)
     {
         var now = _clock.ElapsedMilliseconds;
-        Interlocked.Increment(ref _packetsSeen);
+        var seqNum = Interlocked.Increment(ref _packetsSeen);
 
         if (packet.Descriptor.Direction == LinkDirection.Uplink)
             Interlocked.Add(ref _bytesUplink, packet.Length);
         else
             Interlocked.Add(ref _bytesDownlink, packet.Length);
 
+        var protoInfo = L7ProtocolDetector.Detect(packet.PayloadSpan, packet.Descriptor);
+
         if (Bypass)
         {
+            RecordSnapshot(packet, protoInfo, seqNum, now, "Passed", string.Empty);
             Emit(packet, 0);
             return;
         }
 
-        var pending = Interlocked.Exchange(ref _pendingProfile, null);
-        if (pending is not null)
+        var choreographerPlan = Choreographer.Evaluate(packet.Descriptor, protoInfo, now, _random);
+
+        PacketPlan plan;
+        if (choreographerPlan.HasValue)
         {
-            _activeProfile = pending;
-            _states.Retain(pending);
+            plan = choreographerPlan.Value;
+            if (plan.Rule is not null) Interlocked.Increment(ref _packetsMatched);
+        }
+        else
+        {
+            var pending = Interlocked.Exchange(ref _pendingProfile, null);
+            if (pending is not null)
+            {
+                _activeProfile = pending;
+                _states.Retain(pending);
+            }
+
+            plan = _pipeline.Evaluate(_activeProfile, _states, packet.Descriptor, packet.Length, now);
+            if (plan.Rule is not null) Interlocked.Increment(ref _packetsMatched);
         }
 
-        var plan = _pipeline.Evaluate(_activeProfile, _states, packet.Descriptor, packet.Length, now);
-        if (plan.Rule is not null) Interlocked.Increment(ref _packetsMatched);
+        string effectBadge = plan.Action switch
+        {
+            PacketAction.Discard when plan.Discard == DiscardReason.Blocked => "Blocked",
+            PacketAction.Discard => "Dropped",
+            PacketAction.Reset => "Reset (TCP RST)",
+            PacketAction.Forward when plan.Tamper => "Tampered",
+            PacketAction.Forward when plan.ExtraCopies > 0 => $"Duplicated (x{plan.ExtraCopies + 1})",
+            PacketAction.Forward when plan.IsDelayed(now) => $"Delayed (+{plan.ReleaseAtMilliseconds - now}ms)",
+            _ => "Passed"
+        };
+
+        RecordSnapshot(packet, protoInfo, seqNum, now, effectBadge, plan.Rule?.Name ?? string.Empty);
 
         switch (plan.Action)
         {
@@ -251,6 +270,39 @@ public sealed class ImpairmentEngine : IImpairmentEngine
         }
     }
 
+    private void RecordSnapshot(CapturedPacket packet, ParsedProtocolInfo protoInfo, long seqNum, long nowMs, string effectBadge, string ruleName)
+    {
+        try
+        {
+            int snaplen = Math.Min(packet.Length, 2048);
+            byte[] payloadCopy = new byte[snaplen];
+            packet.Span[..snaplen].CopyTo(payloadCopy);
+
+            var (ackedIdx, isReassembled) = SequenceTracker.Track(seqNum, packet.Descriptor, packet.PayloadLength);
+
+            var snapshot = new CapturedPacketSnapshot
+            {
+                SequenceNumber = seqNum,
+                Timestamp = _clock.UtcNow,
+                TimestampMs = nowMs,
+                Descriptor = packet.Descriptor,
+                ProtocolInfo = protoInfo,
+                PayloadSnapshot = payloadCopy,
+                TotalLength = packet.Length,
+                EffectBadge = effectBadge,
+                RuleName = ruleName,
+                AckedPacketIndex = ackedIdx,
+                IsReassembledPduSegment = isReassembled,
+            };
+
+            InspectorRingBuffer.Push(snapshot);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not record packet snapshot.");
+        }
+    }
+
     private void Forward(CapturedPacket packet, in PacketPlan plan, long now)
     {
         if (plan.Tamper && plan.Rule is not null)
@@ -259,9 +311,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
             if (changed > 0)
             {
                 Interlocked.Increment(ref _packetsTampered);
-
-                // Leaving the checksum stale is the whole point of the "bad sum" mode: the peer's
-                // own stack then discards the packet, which is what real corruption looks like.
                 if (!plan.LeaveChecksumBroken) _gateway.RecalculateChecksums(packet);
             }
         }
@@ -280,8 +329,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
             return;
         }
 
-        // The hold queue is full, so the packet is shed rather than sent early: sending it now
-        // would quietly undo the delay the user asked for.
         Interlocked.Increment(ref _packetsDropped);
         _gateway.Release(packet);
     }
@@ -295,7 +342,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
             Interlocked.Increment(ref _packetsReset);
         }
 
-        // A packet we could not turn into a reset is forwarded untouched rather than lost.
         Emit(packet, 0);
     }
 
@@ -314,8 +360,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
         }
         catch (Exception ex)
         {
-            // One unsendable packet must not take the engine down; the network is allowed to be
-            // unreliable, that is the subject under test.
             _logger.LogDebug(ex, "Dropping a packet that could not be reinjected.");
         }
         finally
@@ -327,8 +371,6 @@ public sealed class ImpairmentEngine : IImpairmentEngine
     private void SafeStop()
     {
         try { _cancellation?.Cancel(); } catch (Exception ex) { _logger.LogDebug(ex, "Cancellation failed."); }
-
-        // Closing the gateway is what unblocks a capture thread parked in a blocking receive.
         try { _gateway.Close(); } catch (Exception ex) { _logger.LogDebug(ex, "Closing the gateway failed."); }
 
         _captureThread?.Join(TimeSpan.FromSeconds(2));
@@ -359,6 +401,8 @@ public sealed class ImpairmentEngine : IImpairmentEngine
         Interlocked.Exchange(ref _bytesDownlink, 0);
         _lastSampleUplinkBytes = 0;
         _lastSampleDownlinkBytes = 0;
+        InspectorRingBuffer.Clear();
+        SequenceTracker.Clear();
     }
 
     private void SetState(EngineState state)
