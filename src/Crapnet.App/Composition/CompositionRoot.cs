@@ -8,21 +8,11 @@ using Crapnet.Infrastructure.Hotspot;
 using Crapnet.Infrastructure.Network;
 using Crapnet.Infrastructure.Sharing;
 using Crapnet.Infrastructure.Storage;
-// The clock, randomness and privilege adapters live under SystemServices rather than System: a
-// namespace called Crapnet.Infrastructure.System would shadow the global System namespace.
 using Crapnet.Infrastructure.SystemServices;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Crapnet.App.Composition;
 
-/// <summary>
-/// Wires the application's ports to their Windows adapters.
-/// </summary>
-/// <remarks>
-/// This is the only file that knows both halves of the solution. Everything is a singleton: the
-/// capture driver, the access point and the sharing link are all machine-wide resources, and a
-/// second instance of any of them would fight the first for the same hardware.
-/// </remarks>
 public static class CompositionRoot
 {
     public static ServiceProvider Build()
@@ -42,6 +32,9 @@ public static class CompositionRoot
 
         services.AddSingleton<IImpairmentEngine, ImpairmentEngine>();
         services.AddSingleton<ISessionOrchestrator, SessionOrchestrator>();
+
+        services.AddSingleton<TrafficInspectorViewModel>();
+        services.AddSingleton<ChoreographerViewModel>();
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

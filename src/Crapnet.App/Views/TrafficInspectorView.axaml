@@ -1,0 +1,151 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Crapnet.App.ViewModels"
+             xmlns:capture="using:Crapnet.Application.Capture"
+             x:Class="Crapnet.App.Views.TrafficInspectorView"
+             x:DataType="vm:TrafficInspectorViewModel"
+             x:CompileBindings="True">
+
+  <Grid RowDefinitions="Auto,*,Auto,180">
+
+    <!-- Filter & Action Toolbar (2 Rows) -->
+    <Border Grid.Row="0" Background="{DynamicResource CnSurfaceSubtle}" Padding="10,8" BorderBrush="{DynamicResource CnBorder}" BorderThickness="0,0,0,1">
+      <StackPanel Spacing="8">
+
+        <!-- Row 1: Filters -->
+        <WrapPanel Orientation="Horizontal">
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0">
+            <TextBlock Text="Direction:" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource CnMuted}" />
+            <ComboBox Width="100" SelectedIndex="0" ItemsSource="{Binding DirectionFilters}" SelectedItem="{Binding SelectedDirectionFilter, Mode=TwoWay}" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0">
+            <TextBlock Text="Protocol:" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource CnMuted}" />
+            <ComboBox Width="110" SelectedIndex="0" ItemsSource="{Binding ProtocolFilters}" SelectedItem="{Binding SelectedProtocolFilter, Mode=TwoWay}" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0">
+            <TextBlock Text="Effect:" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource CnMuted}" />
+            <ComboBox Width="130" SelectedIndex="0" ItemsSource="{Binding ImpairmentFilters}" SelectedItem="{Binding SelectedImpairmentFilter, Mode=TwoWay}" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0">
+            <TextBox Width="180" Watermark="Filter text / IP..." Text="{Binding SearchText, Mode=TwoWay}" />
+          </StackPanel>
+        </WrapPanel>
+
+        <!-- Row 2: Control Buttons Aligned Below Filters -->
+        <WrapPanel Orientation="Horizontal">
+          <ToggleButton Content="Pause / Resume" IsChecked="{Binding IsPaused, Mode=TwoWay}" Margin="0,0,8,0" Theme="{DynamicResource ChipToggle}" />
+          <ToggleButton Content="Auto-Scroll" IsChecked="{Binding IsAutoScrollEnabled, Mode=TwoWay}" Margin="0,0,8,0" Theme="{DynamicResource ChipToggle}" />
+          <Button Content="Clear Log" Command="{Binding ClearCommand}" Margin="0,0,8,0" />
+          <Button Content="Export PCAP..." Click="OnExportPcapClicked" Margin="0,0,8,0" />
+          <Button Content="Export CSV..." Click="OnExportCsvClicked" />
+        </WrapPanel>
+
+      </StackPanel>
+    </Border>
+
+    <!-- Native Resizable DataGrid with Visible Horizontal ScrollBar -->
+    <DataGrid x:Name="TrafficDataGrid"
+              Grid.Row="1"
+              ItemsSource="{Binding DisplayedPackets}"
+              SelectedItem="{Binding SelectedPacket, Mode=TwoWay}"
+              AutoGenerateColumns="False"
+              IsReadOnly="True"
+              CanUserResizeColumns="True"
+              CanUserSortColumns="True"
+              CanUserReorderColumns="False"
+              GridLinesVisibility="Horizontal"
+              HorizontalScrollBarVisibility="Visible"
+              VerticalScrollBarVisibility="Auto"
+              RowHeight="26">
+      <DataGrid.Styles>
+        <Style Selector="DataGridRow" x:DataType="capture:CapturedPacketSnapshot">
+          <Setter Property="Background" Value="{Binding RowBackground}" />
+        </Style>
+      </DataGrid.Styles>
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="#" Binding="{Binding SequenceNumber}" Width="50" />
+        <DataGridTextColumn Header="TIME" Binding="{Binding FormattedTime}" Width="95" />
+        <DataGridTextColumn Header="DIR" Binding="{Binding Descriptor.Direction}" Width="55" />
+        <DataGridTextColumn Header="SOURCE" Binding="{Binding Descriptor.SourceAddress}" Width="125" />
+        <DataGridTextColumn Header="DESTINATION" Binding="{Binding Descriptor.DestinationAddress}" Width="125" />
+        <DataGridTextColumn Header="PROTO" Binding="{Binding Descriptor.Protocol}" Width="55" />
+        <DataGridTextColumn Header="FLAGS" Binding="{Binding TcpFlagsText}" Width="80" />
+        <DataGridTextColumn Header="LEN" Binding="{Binding TotalLength}" Width="50" />
+        <DataGridTextColumn Header="ACK / TRACK" Binding="{Binding SequenceSummary}" Width="180" />
+        <DataGridTemplateColumn Header="EFFECT" Width="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="capture:CapturedPacketSnapshot">
+              <TextBlock Text="{Binding EffectBadge}"
+                         FontWeight="Bold"
+                         Foreground="{Binding BadgeColor}"
+                         VerticalAlignment="Center"
+                         HorizontalAlignment="Center" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="SUMMARY" Binding="{Binding ProtocolSummary}" Width="300" MinWidth="200" />
+      </DataGrid.Columns>
+    </DataGrid>
+
+    <GridSplitter Grid.Row="2" Height="4" Background="{DynamicResource CnBorder}" ResizeDirection="Rows" />
+
+    <!-- Bottom Split View: Selected Packet Inspector -->
+    <Grid Grid.Row="3" ColumnDefinitions="*,1,*" Margin="6">
+
+      <!-- Left Column: Packet Details & Rule match -->
+      <ScrollViewer Grid.Column="0">
+        <StackPanel Spacing="6" Margin="6">
+          <TextBlock Text="PACKET DETAILS" Classes="section" />
+          <TextBlock Text="{Binding SelectedPacket.ProtocolSummary, FallbackValue='Select a packet to inspect'}" FontWeight="Bold" />
+          <TextBlock Text="{Binding SelectedPacket.RuleName, StringFormat='Matched Rule: {0}'}" Foreground="{DynamicResource CnAccent}" />
+
+          <Border Height="1" Background="{DynamicResource CnBorder}" Margin="0,4" />
+
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,2">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Direction: " Classes="muted" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding SelectedPacket.Descriptor.Direction}" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Transport: " Classes="muted" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedPacket.Descriptor.Protocol}" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="Flags: " Classes="muted" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedPacket.TcpFlagsText}" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="Source: " Classes="muted" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedPacket.Descriptor.SourceAddress}" />
+
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Destination: " Classes="muted" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SelectedPacket.Descriptor.DestinationAddress}" />
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="Tracking: " Classes="muted" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SelectedPacket.SequenceSummary}" />
+
+            <TextBlock Grid.Row="6" Grid.Column="0" Text="Length: " Classes="muted" />
+            <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding SelectedPacket.TotalLength, StringFormat='{}{0} bytes'}" />
+          </Grid>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Border Grid.Column="1" Background="{DynamicResource CnBorder}" />
+
+      <!-- Right Column: Hex & ASCII Viewer -->
+      <ScrollViewer Grid.Column="2">
+        <StackPanel Spacing="6" Margin="6">
+          <TextBlock Text="HEX &amp; ASCII PAYLOAD" Classes="section" />
+          <TextBox Text="{Binding SelectedPacket.PayloadHexAndAscii, FallbackValue='Select a packet to view payload'}"
+                   FontFamily="Consolas, Courier New, Monospace"
+                   FontSize="11"
+                   IsReadOnly="True"
+                   AcceptsReturn="True"
+                   Height="130"
+                   Watermark="Select packet to view payload" />
+        </StackPanel>
+      </ScrollViewer>
+
+    </Grid>
+
+  </Grid>
+</UserControl>

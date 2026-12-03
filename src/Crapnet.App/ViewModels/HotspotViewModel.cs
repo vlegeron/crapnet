@@ -39,7 +39,7 @@ public sealed class HotspotViewModel : EditableViewModel
     private string _passphrase = HotspotConfiguration.Default.Passphrase;
     private bool _revealPassphrase;
     private BandOption _band = Bands[0];
-    private ScopeOption _scope = Scopes[0];
+    private ScopeOption _scope = Scopes[2];
     private NetworkAdapter? _uplink;
     private Ipv4Subnet _subnet = Ipv4Subnet.IcsDefault;
 

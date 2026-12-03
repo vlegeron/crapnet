@@ -1,4 +1,6 @@
 using Crapnet.Application.Abstractions;
+using Crapnet.Application.Capture;
+using Crapnet.Application.Choreographer;
 using Crapnet.Application.Engine;
 using Crapnet.Domain.Hotspot;
 using Crapnet.Domain.Networking;
@@ -102,6 +104,9 @@ public sealed class FakeEngine : IImpairmentEngine
 {
     public EngineState State { get; private set; } = EngineState.Stopped;
     public bool Bypass { get; set; }
+
+    public PacketSnapshotRingBuffer InspectorRingBuffer { get; } = new();
+    public ChoreographerEvaluator Choreographer { get; } = new();
 
     public Exception? StartFailure { get; set; }
     public int StartCount { get; private set; }
